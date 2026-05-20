@@ -9,7 +9,6 @@
   @brief        LSH (Libstephen SHell)
 
 *******************************************************************************/
-
 #include <sys/wait.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -20,23 +19,37 @@
 /*
   Function Declarations for builtin shell commands:
  */
+
+ #define LSH_HISTORY_MAX 100
+
+// Array of strings to store up to 100 past commands
+char *lsh_history_log[LSH_HISTORY_MAX];
+int lsh_history_count = 0;
+
+
 int lsh_cd(char **args);
 int lsh_help(char **args);
 int lsh_exit(char **args);
+int lsh_pwd(char **args);
+int lsh_echo(char **args);
+int lsh_history(char **args);
+int lsh_env(char **args);
+
 
 /*
   List of builtin commands, followed by their corresponding functions.
  */
-char *builtin_str[] = {
-  "cd",
-  "help",
-  "exit"
-};
+ 
+char *builtin_str[] = {"cd","help","exit","pwd","echo","history","env"};
 
 int (*builtin_func[]) (char **) = {
   &lsh_cd,
   &lsh_help,
-  &lsh_exit
+  &lsh_exit,
+  &lsh_pwd,
+  &lsh_echo,
+  &lsh_history,
+  &lsh_env
 };
 
 int lsh_num_builtins() {
@@ -94,11 +107,51 @@ int lsh_exit(char **args)
   return 0;
 }
 
+int lsh_pwd(char **args) {
+    char cwd[1024];
+    // getcwd fills the 'cwd' array with the current directory path
+    if (getcwd(cwd, sizeof(cwd)) != NULL) {
+        printf("%s\n", cwd);
+    } else {
+        perror("lsh: pwd error");
+    }
+    return 1; // Returning 1 keeps the shell loop running
+}
+
+
+int lsh_echo(char **args) {
+    int i = 1;
+    while (args[i] != NULL) {
+        printf("%s", args[i]);
+        // If there's another argument after this one, print a space
+        if (args[i + 1] != NULL) {
+            printf(" ");
+        }
+        i++;
+    }
+    printf("\n"); // End with a newline as required
+    return 1;
+}
+
+  int lsh_env(char **args) {
+      // Access the global environment variable array provided by the system
+      extern char **environ; 
+      int i = 0;
+
+      // Loop through and print each environment variable until we hit NULL
+      while (environ[i] != NULL) {
+          printf("%s\n", environ[i]);
+          i++;
+      }
+      return 1; // Keep the shell running
+  }
+
 /**
   @brief Launch a program and wait for it to terminate.
   @param args Null terminated list of arguments (including program).
   @return Always returns 1, to continue execution.
  */
+ 
 int lsh_launch(char **args)
 {
   pid_t pid;
@@ -145,6 +198,20 @@ int lsh_execute(char **args)
   }
 
   return lsh_launch(args);
+}
+
+int lsh_history(char **args) {
+    // Loop through our saved history and print them with numbers
+    for (int i = 0; i < lsh_history_count; i++) {
+        printf(" %d  %s", i + 1, lsh_history_log[i]);
+        
+        // If your lsh_read_line doesn't keep the newline character,
+        // add a \n here to ensure proper formatting
+        if (lsh_history_log[i][strlen(lsh_history_log[i]) - 1] != '\n') {
+            printf("\n");
+        }
+    }
+    return 1;
 }
 
 /**
@@ -204,6 +271,8 @@ char *lsh_read_line(void)
 #endif
 }
 
+
+
 #define LSH_TOK_BUFSIZE 64
 #define LSH_TOK_DELIM " \t\r\n\a"
 /**
@@ -253,15 +322,34 @@ void lsh_loop(void)
   char **args;
   int status;
 
-  do {
+  // ... inside lsh_loop() ...
+do {
     printf("> ");
     line = lsh_read_line();
+    
+    // --- ADD THIS BLOCK TO SAVE TO HISTORY ---
+    if (line != NULL && strlen(line) > 0 && strcmp(line, "\n") != 0) {
+        if (lsh_history_count < LSH_HISTORY_MAX) {
+            // strdup dynamically allocates memory and copies the string
+            lsh_history_log[lsh_history_count] = strdup(line);
+            lsh_history_count++;
+        } else {
+            // Optional: Free the oldest and shift everything left if history fills up
+            free(lsh_history_log[0]);
+            for (int i = 1; i < LSH_HISTORY_MAX; i++) {
+                lsh_history_log[i - 1] = lsh_history_log[i];
+            }
+            lsh_history_log[LSH_HISTORY_MAX - 1] = strdup(line);
+        }
+    }
+    // -----------------------------------------
+
     args = lsh_split_line(line);
     status = lsh_execute(args);
 
     free(line);
     free(args);
-  } while (status);
+} while (status);
 }
 
 /**
@@ -281,4 +369,3 @@ int main(int argc, char **argv)
 
   return EXIT_SUCCESS;
 }
-
